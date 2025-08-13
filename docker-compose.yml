@@ -1,0 +1,49 @@
+version: "3.9"
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+      - uploads:/data/uploads
+    restart: unless-stopped
+    entrypoint: >
+      sh -c "ollama serve & sleep 5 && ollama pull llava && ollama pull llama3 && tail -f /dev/null"
+
+  mcp:
+    build: ./mcp
+    container_name: mcp-server
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: mini-chatgpt-backend
+    ports:
+      - "5000:5000"
+    depends_on:
+      - ollama
+      - mcp
+    environment:
+      - OLLAMA_API_URL=http://ollama:11434
+      - MCP_API_URL=http://mcp:8081
+      - UPLOAD_PATH=/data/uploads
+    volumes:
+      - uploads:/data/uploads
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: mini-chatgpt-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+  uploads:
