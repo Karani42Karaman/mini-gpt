@@ -1,5 +1,17 @@
 version: "3.9"
 services:
+  mongodb:
+    image: mongo:7.0
+    container_name: mini-gpt-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=admin
+      - MONGO_INITDB_ROOT_PASSWORD=password123
+    volumes:
+      - mongodb_data:/data/db
+    restart: unless-stopped
+
   ollama:
     image: ollama/ollama:latest
     container_name: ollama
@@ -10,7 +22,7 @@ services:
       - uploads:/data/uploads
     restart: unless-stopped
     entrypoint: >
-      sh -c "ollama serve & sleep 5 && ollama pull llava && ollama pull llama3 && tail -f /dev/null"
+      sh -c "ollama serve & sleep 5 && ollama pull llava && ollama pull llama3 && ollama pull mistral && ollama pull codellama && tail -f /dev/null"
 
   mcp:
     build: ./mcp
@@ -27,10 +39,13 @@ services:
     depends_on:
       - ollama
       - mcp
+      - mongodb
     environment:
       - OLLAMA_API_URL=http://ollama:11434
       - MCP_API_URL=http://mcp:8081
       - UPLOAD_PATH=/data/uploads
+      - MONGODB_CONNECTION_STRING=mongodb://admin:password123@mongodb:27017
+      - MONGODB_DATABASE=minigpt
     volumes:
       - uploads:/data/uploads
     restart: unless-stopped
@@ -45,5 +60,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  mongodb_data:
   ollama_data:
   uploads:

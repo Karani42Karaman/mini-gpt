@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.StaticFiles;
 using System.Net.Http.Json;
 using System.Text;
+using MiniChatGPT.Services;
+using MiniChatGPT.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpClient();
@@ -13,83 +15,16 @@ builder.Services.AddCors(options =>
     });
 });
 
+// Services
+builder.Services.AddSingleton<MongoDBService>();
+builder.Services.AddSingleton<ModelService>();
+
 var app = builder.Build();
 app.UseCors();
-
 
 string ollamaApiUrl = Environment.GetEnvironmentVariable("OLLAMA_API_URL") ?? "http://localhost:11434";
 string mcpApiUrl = Environment.GetEnvironmentVariable("MCP_API_URL") ?? "http://localhost:8081";
 string uploadPath = Environment.GetEnvironmentVariable("UPLOAD_PATH") ?? "/data/uploads";
-
-app.MapPost("/api/ask", async (AskRequest req, IHttpClientFactory httpFactory) =>
-{
-    var http = httpFactory.CreateClient();
-    var request = new
-    {
-        model = "llama3",
-        prompt = req.Prompt
-    };
-
-    var response = await http.PostAsJsonAsync($"{ollamaApiUrl}/api/generate", request);
-    var result = await response.Content.ReadAsStringAsync();
-
-    return Results.Ok(new { raw = result });
-});
-
-app.MapPost("/api/ask-with-tools", async (AskRequest req, IHttpClientFactory httpFactory) =>
-{
-    try
-    {
-        var http = httpFactory.CreateClient();
-
-        // MCP tool isteði (JSON'u string olarak alýyoruz)
-        var toolRequest = new { tool = "get-recent-notes", args = new { req } };
-        var toolResp = await http.PostAsJsonAsync($"{mcpApiUrl}/tools/run", toolRequest);
-        var toolJson = await toolResp.Content.ReadAsStringAsync();
-
-        // Prompt oluþturma
-        var promptWithContext = $"MCP Context:\n{toolJson}\nUser Prompt:\n{req.Prompt}";
-
-        // LLaVA modeline istek
-        var llmRequest = new
-        {
-            model = "llava",
-            prompt = promptWithContext
-        };
-
-        var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{ollamaApiUrl}/api/generate")
-        {
-            Content = JsonContent.Create(llmRequest)
-        };
-        using var response = await http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead);
-        response.EnsureSuccessStatusCode();
-        using var stream = await response.Content.ReadAsStreamAsync();
-        using var reader = new StreamReader(stream);
- 
-        var fullResponse = new StringBuilder();
-        while (!reader.EndOfStream)
-        {
-            var line = await reader.ReadLineAsync();
-            if (!string.IsNullOrWhiteSpace(line))
-            {
-                var json = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(line);
-                if (json != null && json.ContainsKey("response"))
-                {
-                    fullResponse.Append(json["response"]);
-                }
-            }
-        }
-
-        return Results.Ok(new { assistant = fullResponse.ToString() });
-       
-        
-    }
-    catch (Exception ex)
-    {
-        return Results.Problem($"Hata oluþtu: {ex.Message}");
-    }
-});
-
 
 // Image upload endpoint
 app.MapPost("/api/upload-image", async (HttpRequest request) =>
@@ -121,8 +56,137 @@ app.MapPost("/api/upload-image", async (HttpRequest request) =>
     return Results.Ok(new { path = savePath, assistant = llmResult });
 });
 
+// Model management endpoints
+app.MapGet("/api/models", (ModelService modelService) =>
+{
+    return Results.Ok(modelService.GetAvailableModels());
+});
+
+app.MapPost("/api/models", (AvailableModel model, ModelService modelService) =>
+{
+    modelService.AddModel(model);
+    return Results.Ok(modelService.GetAvailableModels());
+});
+
+// Session management endpoints
+app.MapGet("/api/sessions", async (MongoDBService mongoService) =>
+{
+    var sessions = await mongoService.GetAllSessionsAsync();
+    return Results.Ok(sessions);
+});
+
+app.MapGet("/api/sessions/{sessionId}/messages", async (string sessionId, MongoDBService mongoService) =>
+{
+    var messages = await mongoService.GetMessagesBySessionIdAsync(sessionId);
+    return Results.Ok(messages);
+});
+
+app.MapDelete("/api/sessions/{sessionId}", async (string sessionId, MongoDBService mongoService) =>
+{
+    await mongoService.DeleteSessionAsync(sessionId);
+    return Results.Ok();
+});
+
+// Enhanced chat endpoint with session management
+app.MapPost("/api/chat", async (ChatRequest req, IHttpClientFactory httpFactory, MongoDBService mongoService, ModelService modelService) =>
+{
+    try
+    {
+        var http = httpFactory.CreateClient();
+        var model = modelService.GetModelByName(req.Model);
+        
+        if (model == null)
+        {
+            return Results.BadRequest($"Model '{req.Model}' not found");
+        }
+
+        // Create or get session
+        var session = await mongoService.GetSessionByIdAsync(req.SessionId);
+        if (session == null)
+        {
+            session = new ChatSession
+            {
+                SessionId = req.SessionId,
+                Title = req.Prompt.Length > 50 ? req.Prompt.Substring(0, 50) + "..." : req.Prompt,
+                Model = req.Model,
+                CreatedAt = DateTime.UtcNow,
+                LastActivity = DateTime.UtcNow,
+                MessageCount = 0
+            };
+            await mongoService.CreateSessionAsync(session);
+        }
+
+        // Save user message
+        var userMessage = new ChatMessage
+        {
+            SessionId = req.SessionId,
+            Role = "user",
+            Content = req.Prompt,
+            Model = req.Model,
+            Timestamp = DateTime.UtcNow
+        };
+        await mongoService.SaveMessageAsync(userMessage);
+
+        // Get chat history for context
+        var history = await mongoService.GetMessagesBySessionIdAsync(req.SessionId);
+        var context = string.Join("\n", history.TakeLast(10).Select(m => $"{m.Role}: {m.Content}"));
+
+        // Prepare prompt with context
+        var fullPrompt = $"{context}\n\nUser: {req.Prompt}\nAssistant:";
+
+        // Call Ollama
+        var llmRequest = new { model = req.Model, prompt = fullPrompt };
+        var response = await http.PostAsJsonAsync($"{ollamaApiUrl}/api/generate", llmRequest);
+        
+        var fullResponse = new StringBuilder();
+        using var stream = await response.Content.ReadAsStreamAsync();
+        using var reader = new StreamReader(stream);
+        
+        while (!reader.EndOfStream)
+        {
+            var line = await reader.ReadLineAsync();
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                var json = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(line);
+                if (json != null && json.ContainsKey("response"))
+                {
+                    fullResponse.Append(json["response"]);
+                }
+            }
+        }
+
+        var assistantResponse = fullResponse.ToString();
+
+        // Save assistant message
+        var assistantMessage = new ChatMessage
+        {
+            SessionId = req.SessionId,
+            Role = "assistant",
+            Content = assistantResponse,
+            Model = req.Model,
+            Timestamp = DateTime.UtcNow
+        };
+        await mongoService.SaveMessageAsync(assistantMessage);
+
+        // Update session
+        session.LastActivity = DateTime.UtcNow;
+        session.MessageCount = history.Count + 2;
+        await mongoService.UpdateSessionAsync(session);
+
+        return Results.Ok(new { 
+            response = assistantResponse,
+            sessionId = req.SessionId,
+            model = req.Model
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem($"Hata oluÅŸtu: {ex.Message}");
+    }
+});
+
 app.MapGet("/", () => "Mini ChatGPT backend is running.");
 
 app.Run();
 
-record AskRequest(string Prompt);
+record ChatRequest(string SessionId, string Model, string Prompt);
