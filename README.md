@@ -11,7 +11,6 @@
 **Modern, özelleştirilebilir AI sohbet uygulaması**  
 MongoDB ile sohbet geçmişi, dinamik model yönetimi ve modern UI
 
-[🚀 Hızlı Başlangıç](#-hızlı-başlangıç) • [📱 Özellikler](#-özellikler) • [🏗️ Mimari](#️-mimari) • [🔧 Kurulum](#-kurulum)
 
 </div>
 
@@ -244,51 +243,6 @@ ollama list
 
 ---
 
-## 🐛 Sorun Giderme
-
-### Sık Karşılaşılan Sorunlar
-
-**1. Docker Build Hatası**
-```bash
-# Container'ları temizle
-docker compose down
-docker system prune -a
-docker compose up --build
-```
-
-**2. Model İndirme Hatası**
-```bash
-# Ollama container'ına bağlan
-docker exec -it ollama bash
-ollama pull llama3
-```
-
-**3. MongoDB Bağlantı Hatası**
-```bash
-# MongoDB container'ını kontrol et
-docker logs mini-gpt-mongodb
-```
-
-**4. Port Çakışması**
-```yaml
-# docker-compose.yml'de portları değiştirin
-ports:
-  - "3001:3000"  # Frontend
-  - "5001:5000"  # Backend
-```
-
----
-
-## 🤝 Katkıda Bulunma
-
-Projeye katkıda bulunmak istiyorsanız:
-
-1. **Fork yapın** - Projeyi kendi hesabınıza kopyalayın
-2. **Branch oluşturun** - `git checkout -b feature/yeni-ozellik`
-3. **Değişiklik yapın** - Kodunuzu yazın ve test edin
-4. **Commit yapın** - `git commit -m 'Yeni özellik eklendi'`
-5. **Push yapın** - `git push origin feature/yeni-ozellik`
-6. **Pull Request açın** - Değişikliklerinizi gönderin
 
 ### Geliştirme Kurulumu
 
@@ -316,20 +270,12 @@ Bu proje [MIT Lisansı](LICENSE) altında lisanslanmıştır.
 
 ---
 
-## 🙏 Teşekkürler
 
-- **Ollama** - Yerel AI model yönetimi
-- **Meta** - Llama 3 modeli
-- **Mistral AI** - Mistral modeli
-- **Microsoft** - .NET 8 framework
-- **MongoDB** - NoSQL veritabanı
-
----
 
 <div align="center">
 
 **⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!**
 
-[GitHub'da Görüntüle](https://github.com/kullaniciadi/mini-gpt) • [Sorun Bildir](https://github.com/kullaniciadi/mini-gpt/issues) • [Katkıda Bulun](https://github.com/kullaniciadi/mini-gpt/pulls)
+
 
 </div>
